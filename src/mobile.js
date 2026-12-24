@@ -22,10 +22,12 @@ export function panelShift(panel) {
 
 // Touch taps land a little off target, so if nothing is under the finger, look around it in two rings.
 const RINGS = [14, 28].flatMap((r) => Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4) * r, Math.sin((i * Math.PI) / 4) * r]));
-export function pickNear(pick, e) {
+// maxRing limits how far to look: a finger squarely on open floor or wall shouldn't be pulled onto something 28px away.
+export function pickNear(pick, e, maxRing = 28) {
   const hit = pick(e);
   if (hit || e.pointerType !== "touch") return hit;
   for (const [dx, dy] of RINGS) {
+    if (Math.hypot(dx, dy) > maxRing + 0.5) break;
     const near = pick({ clientX: e.clientX + dx, clientY: e.clientY + dy });
     if (near) return near;
   }

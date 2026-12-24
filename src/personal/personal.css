@@ -18,6 +18,10 @@ body.watching::after {
 @keyframes watch-hint { from { opacity: 0; transform: translate(-50%, -8px); } }
 @media (prefers-reduced-motion: reduce) { body.watching::after { animation: none; } }
 @media (pointer: coarse) { body.watching::after { content: "Tap anywhere to go back to the room"; } }
+/* Exploring a spot you clicked: say how to look around. */
+body.exploring::after { content: "Drag to look around · scroll to zoom · click another spot to go there · Esc for the room"; }
+@media (pointer: coarse) { body.exploring::after { content: "Drag to look around · tap another spot to go there"; max-width: calc(100vw - 32px); text-align: center; } }
+#scene.travel { cursor: zoom-in; }
 
 /* A midnight-navy backdrop instead of the professional room's purple. */
 :root { --night: #0c1424; }

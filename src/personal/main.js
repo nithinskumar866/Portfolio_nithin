@@ -783,7 +783,18 @@ const toWorld = (i) => -HALF + (i + 0.5) * NAV.cell;
 // A* over the grid, then string-pulling so the robot walks in a few straight legs instead of a staircase.
 function planWalk(from, to) {
   const { n } = NAV, blocked = buildNavGrid();
-  const start = toCell(from[1]) * n + toCell(from[0]), goal = toCell(to[1]) * n + toCell(to[0]);
+  const start = toCell(from[1]) * n + toCell(from[0]);
+  let goal = toCell(to[1]) * n + toCell(to[0]);
+  // A spot inside furniture (a tabletop you clicked, say): stop at the nearest free cell instead.
+  if (blocked[goal]) {
+    const gx = goal % n, gz = Math.floor(goal / n);
+    let best = -1, bestD = Infinity;
+    for (let r = 1; r < 12 && best < 0; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      const x = gx + dx, z = gz + dz; if (x < 0 || z < 0 || x >= n || z >= n || blocked[z * n + x]) continue;
+      const d = dx * dx + dz * dz; if (d < bestD) { bestD = d; best = z * n + x; }
+    }
+    if (best >= 0) { goal = best; to = [toWorld(goal % n), toWorld(Math.floor(goal / n))]; }
+  }
   blocked[start] = blocked[goal] = 0;
   const g = new Float32Array(n * n).fill(Infinity), came = new Int32Array(n * n).fill(-1), closed = new Uint8Array(n * n);
   const h = (i) => Math.hypot((i % n) - (goal % n), Math.floor(i / n) - Math.floor(goal / n));
@@ -828,9 +839,9 @@ function openPoster(i, fromHistory = false) {
 }
 function openJournal(i) { journalIndex = i; go("publications"); }
 let ignorePop = false, keyboardNav = false;
-const isStop = (key) => key === "tv" || key === "poster" || Boolean(SECTIONS[key] || EXTRA_SECTIONS[key]);
+const isStop = (key) => key === "tv" || key === "poster" || key === "explore" || Boolean(SECTIONS[key] || EXTRA_SECTIONS[key]);
 function go(key, fromHistory = false) {
-  const viewOnly = key === "tv" || key === "poster";
+  const viewOnly = key === "tv" || key === "poster" || key === "explore";
   if (key !== "home" && !isStop(key)) return;
   if (!fromHistory) {
     // Only step back over an entry this page pushed; a deep link's own entry is rewritten instead, or Back would leave the site.
@@ -847,6 +858,7 @@ function go(key, fromHistory = false) {
   spinTarget = 0;
   document.body.classList.toggle("open", key !== "home" && !viewOnly);
   document.body.classList.toggle("watching", viewOnly);
+  document.body.classList.toggle("exploring", key === "explore");
   if (key !== "publications") journalIndex = null;
   else if (journalIndex === null) journalIndex = 0;
   if (key !== "poster") posterIndex = null;
@@ -878,6 +890,7 @@ document.getElementById("close").addEventListener("click", () => go("home"));
 addEventListener("popstate", (e) => {
   if (ignorePop) { ignorePop = false; return; }
   const key = e.state?.stop ?? location.hash.slice(1);
+  if (key === "explore") { if (e.state?.at) exploreAt(e.state.at, e.state.n, true); else go("home", true); return; }
   if (key === "poster") openPoster(0, true); else go(isStop(key) ? key : "home", true);
 });
 addEventListener("keydown", () => { keyboardNav = true; }, { capture: true });
@@ -895,6 +908,7 @@ addEventListener("keydown", (e) => {
 let wheelLock = 0;
 addEventListener("wheel", (e) => {
   if (tour.isActive() || e.target.closest?.("#panel, #bubble") || Math.abs(e.deltaY) < 12) return;
+  if (current === "explore") { orbitExplore(0, 0, e.deltaY > 0 ? 1.12 : 1 / 1.12); return; }
   const now = performance.now();
   if (now < wheelLock) return;
   wheelLock = now + 1300;
@@ -920,12 +934,69 @@ function pick(e) {
   }
   return null;
 }
+// Free travel: the first surface under the pointer, in the room's own coordinates, with which way it faces.
+const surfHit = new THREE.Vector3(), surfNormal = new THREE.Vector3();
+function pickSurface(e) {
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  for (const hit of ray.intersectObjects(world.children, true)) {
+    if (hit.object.isPoints || !hit.face) continue;
+    world.worldToLocal(surfHit.copy(hit.point));
+    surfNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -world.rotation.y);
+    return { at: surfHit.toArray(), n: surfNormal.toArray() };
+  }
+  return null;
+}
+// Where to stand to look at a spot: back towards the open front of the room for floors and tabletops, straight out from walls.
+const EXPLORE = { dist: 5.4, min: 1.6, max: 9 };
+function exploreAt(at, n, fromHistory = false) {
+  const [x, y, z] = at, wall = Math.abs(n[1]) < 0.5;
+  let dir;
+  if (wall) dir = new THREE.Vector3(n[0], 0, n[2]).normalize();
+  else dir = new THREE.Vector3(HOME_POS.wide[0] - x, 0, HOME_POS.wide[2] - z).normalize();
+  // Far enough back to show what's around the spot, not just the spot itself.
+  EXPLORE.dist = wall ? 4.8 : 5.4;
+  const pos = new THREE.Vector3(x, 0, z).addScaledVector(dir, EXPLORE.dist);
+  pos.y = wall ? THREE.MathUtils.clamp(y + 0.7, 1.6, 4) : y + 3.1;
+  clampCam(pos);
+  // Floors: look a little above and past the spot, towards the middle of the room, so the view shows what's around it.
+  const look = wall ? [x, y, z] : [x - dir.x * 0.9, y + 0.9, z - dir.z * 0.9];
+  STOPS.explore = { pos: pos.toArray(), look };
+  // The robot walks over too. Of a few spots beside the target, it takes the one that sits off to the side of the view
+  // and well clear of the camera, so it frames the view instead of blocking it.
+  const side = new THREE.Vector3(-dir.z, 0, dir.x), view = new THREE.Vector2(look[0] - pos.x, look[2] - pos.z).normalize();
+  let best = null, bestScore = -Infinity;
+  for (const sgn of [1, -1]) for (const w of [1.7, 2.4]) for (const a of wall ? [0.6, 1.0] : [-1.2, -0.6, 0, 0.6]) {
+    const c = [THREE.MathUtils.clamp(x + side.x * w * sgn + dir.x * a, -HALF + 0.7, HALF - 0.4), THREE.MathUtils.clamp(z + side.z * w * sgn + dir.z * a, -HALF + 0.7, HALF - 0.4)];
+    const dx = c[0] - pos.x, dz = c[1] - pos.z, along = dx * view.x + dz * view.y, lateral = Math.abs(dx * view.y - dz * view.x);
+    const score = -Math.abs(lateral - 1.9) - (along < 4.8 ? 6 + (4.8 - along) : 0);
+    if (score > bestScore) { bestScore = score; best = c; }
+  }
+  STANDS.explore = best;
+  go("explore", fromHistory);
+  if (!fromHistory) history.replaceState({ ...history.state, at, n }, "", "#explore");
+}
+// The camera stays inside the two walls, so it never ends up looking at the back of one.
+const clampCam = (v) => { v.x = Math.max(v.x, -HALF + 0.6); v.z = Math.max(v.z, -HALF + 0.6); v.y = THREE.MathUtils.clamp(v.y, 0.6, 9); return v; };
+// While exploring, dragging walks the camera round the spot and the wheel moves in and out.
+const orbitOff = new THREE.Vector3();
+function orbitExplore(dYaw, dPitch, zoom = 1) {
+  if (current !== "explore" || moveT < 1) return;
+  orbitOff.subVectors(camPos, camLook).applyAxisAngle(THREE.Object3D.DEFAULT_UP, dYaw);
+  const len = THREE.MathUtils.clamp(orbitOff.length() * zoom, EXPLORE.min, EXPLORE.max);
+  const flat = Math.hypot(orbitOff.x, orbitOff.z), pitch = THREE.MathUtils.clamp(Math.atan2(orbitOff.y, flat) + dPitch, 0.08, 1.25);
+  orbitOff.set((orbitOff.x / flat) * Math.cos(pitch), Math.sin(pitch), (orbitOff.z / flat) * Math.cos(pitch)).multiplyScalar(len);
+  clampCam(camPos.copy(camLook).add(orbitOff));
+  toPos.copy(camPos);
+}
+
 canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
 canvas.addEventListener("pointermove", (e) => {
   pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = (e.clientY / innerHeight) * 2 - 1;
   if (dragging) {
     moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
     if (current === "home") spinTarget = THREE.MathUtils.clamp(spinTarget + (e.clientX - lastX) * 0.004, -0.62, 0.62);
+    else orbitExplore(-(e.clientX - lastX) * 0.006, (e.clientY - lastY) * 0.004);
     lastX = e.clientX; lastY = e.clientY;
     hideTip();
     return;
@@ -934,12 +1005,14 @@ canvas.addEventListener("pointermove", (e) => {
   const s = pick(e);
   hovered = s;
   canvas.classList.toggle("pointing", Boolean(s));
+  // Anywhere else in the room can be visited: show a magnifier there.
+  canvas.classList.toggle("travel", !s && current !== "tv" && Boolean(pickSurface(e)));
   if (s) { tip_.textContent = s === "guide" ? "The robot: take the tour again" : s === "poster" ? "Quote wall: click a poster to read it" : EXTRA_SECTIONS[s] ? EXTRA_SECTIONS[s].tip : s === "tv" ? "TV: watch the winning six" : s === "cooler" ? (air.on ? "Air cooler: click to switch it off" : "Air cooler: click to switch it on") : SECTIONS[s].tip; tip_.style.opacity = 1; tip_.style.transform = `translate(${Math.min(e.clientX + 16, innerWidth - 230)}px, ${e.clientY + 18}px)`; } else tip_.style.opacity = 0;
 });
 canvas.addEventListener("pointerleave", hideTip);
 canvas.addEventListener("pointerup", (e) => {
   dragging = false; canvas.classList.remove("dragging");
-  if (moved < tapSlop(e)) { const s = pickNear(pick, e); if (current === "tv" || (current === "poster" && s !== "poster")) go("home"); else if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
+  if (moved < tapSlop(e)) { const surf = pickSurface(e); const s = pickNear(pick, e, surf ? 14 : 28); if (current === "tv" || (current === "poster" && s !== "poster")) go("home"); else if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else if (s) go(s); else if (surf) exploreAt(surf.at, surf.n); else go("home"); }
 });
 
 function resize() {
@@ -975,7 +1048,7 @@ const TOUR_STEPS = [
   { key: "scooter", say: "His electric scooter, plugged in as always. He loves it more than he should." },
   { key: "guestbook", say: "Pin a note on the guestbook. It goes up on the board once he's read it." },
   { key: "phone", say: "And that phone by his hand keeps ringing. He sleeps right through it. Pick up if you like." },
-  { say: "That's the tour. Click anything in the room, or use the menu below. Click me if you want to go round again.", primary: "Start exploring" },
+  { say: "That's the tour. Click anything in the room, or any spot at all to go and take a closer look. Click me if you want to go round again.", primary: "Start exploring" },
 ];
 const TOUR_KEY = "personal-tour-seen";
 const TOUR_ANCHORS = { ...STOP_ANCHORS, ...Object.fromEntries(["tv", "publications", "films", "future", "scooter", "guestbook"].map((k) => [k, spot(k)])), phone: phoneSpot };
@@ -1007,7 +1080,7 @@ function render() {
     camPos.lerpVectors(fromPos, toPos, k); camLook.lerpVectors(fromLook, toLook, k);
     camPos.y += Math.sin(k * Math.PI) * Math.min(1.6, fromPos.distanceTo(toPos) * 0.12);
   }
-  const clear = current === "home" || current === "tv" || current === "poster" ? { x: 0, y: 0 } : panelShift(panelEl);
+  const clear = current === "home" || current === "tv" || current === "poster" || current === "explore" ? { x: 0, y: 0 } : panelShift(panelEl);
   shiftX += (clear.x - shiftX) * (reduce ? 1 : 0.08); shiftY += (clear.y - shiftY) * (reduce ? 1 : 0.08);
   const fov = fovFor(current === "home");
   if (Math.abs(fov - camera.fov) > 0.01) camera.fov += (fov - camera.fov) * (reduce ? 1 : 0.08);
@@ -1158,7 +1231,12 @@ roomReady.then(() => requestAnimationFrame(() => { loader.style.opacity = 0; set
 [...menu.children][0].setAttribute("aria-current", "true");
 {
   const key = location.hash.slice(1);
-  if (isStop(key)) { history.replaceState({ stop: key, pushed: false }, "", `#${key}`); if (key === "poster") openPoster(0, true); else go(key, true); }
+  // A refresh while exploring goes back to the same spot; without one to go back to, drop the stale #explore.
+  if (key === "explore") {
+    const st = history.state;
+    if (st?.at) { history.replaceState({ ...st, pushed: false }, "", "#explore"); roomReady.then(() => exploreAt(st.at, st.n, true)); }
+    else history.replaceState(null, "", location.pathname + location.search);
+  } else if (isStop(key)) { history.replaceState({ stop: key, pushed: false }, "", `#${key}`); if (key === "poster") openPoster(0, true); else go(key, true); }
 }
 if (!hasSeenTour(TOUR_KEY)) roomReady.then(() => setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 1800));
-if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, camera, world, planWalk, STANDS, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
+if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, camera, world, planWalk, STANDS, pick, pickSurface, pickNear, getCurrent: () => current, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
