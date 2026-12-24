@@ -255,3 +255,5 @@ button.receipt:hover, a.receipt:hover, .receipt:focus-visible { border-style: so
 
 .simple-link { padding: 8px 15px; border-radius: 999px; font-size: 14px; color: var(--dim); white-space: nowrap; text-decoration: none; }
 .simple-link:hover { color: var(--cream); }
+.menu .personal-link { color: var(--amber); }
+.menu .personal-link:hover { color: var(--cream); }

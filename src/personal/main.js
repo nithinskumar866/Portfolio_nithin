@@ -876,8 +876,22 @@ const projectToScreen = (v) => {
   projected.copy(v).applyMatrix4(world.matrixWorld).project(camera);
   return { x: (projected.x * 0.5 + 0.5) * innerWidth, y: (-projected.y * 0.5 + 0.5) * innerHeight };
 };
-tour = createTour({ anchors: STOP_ANCHORS, project: projectToScreen, setPointing: (p, key) => { pointing = p; walkTo(key); } });
 const spot = (k) => new THREE.Vector3(...STOPS[k].look);
+// This room's tour points at what only this room has. It's remembered apart from the work room's tour, so both get shown once.
+const TOUR_STEPS = [
+  { say: "Shh, he's still asleep. This is the room he keeps for himself: cricket, films, papers and his scooter. Want a look around?", primary: "Show me", secondary: "I'll look around myself" },
+  { key: "tv", say: "The TV plays one clip: the winning six from the 2011 World Cup final. Click it to watch." },
+  { key: "publications", say: "Those journals on the shelf are his three published papers. Pull one out to read what he found." },
+  { key: "films", say: "The projector is warming up for a film he's still writing. Coming soon, apparently." },
+  { key: "future", say: "That blueprint is the plan for a SaaS company of his own. He'll show it when it's ready." },
+  { key: "scooter", say: "His electric scooter, plugged in as always. He loves it more than he should." },
+  { key: "guestbook", say: "Pin a note on the guestbook. It goes up on the board once he's read it." },
+  { key: "phone", say: "And that phone by his hand keeps ringing. He sleeps right through it. Pick up if you like." },
+  { say: "That's the tour. Click anything in the room, or use the menu below. Click me if you want to go round again.", primary: "Start exploring" },
+];
+const TOUR_KEY = "personal-tour-seen";
+const TOUR_ANCHORS = { ...STOP_ANCHORS, ...Object.fromEntries(["tv", "publications", "films", "future", "scooter", "guestbook"].map((k) => [k, spot(k)])), phone: phoneSpot };
+tour = createTour({ anchors: TOUR_ANCHORS, project: projectToScreen, setPointing: (p, key) => { pointing = p; walkTo(key); }, steps: TOUR_STEPS, storageKey: TOUR_KEY });
 const hotspots = createHotspots([
   ...SECTION_ORDER.map((k) => ({ key: k, label: SECTIONS[k].label, anchor: STOP_ANCHORS[k] })),
   ...["publications", "future", "films", "guestbook"].map((k) => ({ key: k, label: EXTRA_SECTIONS[k].label, anchor: spot(k) })),
@@ -1025,5 +1039,5 @@ render();
 const loader = document.getElementById("loader");
 requestAnimationFrame(() => { loader.style.opacity = 0; setTimeout(() => loader.remove(), 700); });
 [...menu.children][0].setAttribute("aria-current", "true");
-if (!hasSeenTour()) setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 2300);
+if (!hasSeenTour(TOUR_KEY)) setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 2300);
 if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };

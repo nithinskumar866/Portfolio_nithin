@@ -370,6 +370,7 @@ mkBtn("home", "Room");
 order.forEach((k) => mkBtn(k, SECTIONS[k].label));
 const tourBtn = document.createElement("button"); tourBtn.textContent = "Take the tour"; tourBtn.className = "tour-btn"; tourBtn.addEventListener("click", () => { go("home"); tour.start(); }); menu.append(tourBtn);
 const simpleLink = document.createElement("a"); simpleLink.href = "/simple.html"; simpleLink.textContent = "Simple view"; simpleLink.className = "simple-link"; menu.append(simpleLink);
+const personalLink = document.createElement("a"); personalLink.href = "/personal/"; personalLink.textContent = "Off the clock"; personalLink.className = "simple-link personal-link"; personalLink.title = "My personal room: cricket, films, papers and a guestbook"; menu.append(personalLink);
 
 const camPos = new THREE.Vector3(...STOPS.home.pos).add(new THREE.Vector3(4, 3, 4));
 const camLook = new THREE.Vector3(...STOPS.home.look);

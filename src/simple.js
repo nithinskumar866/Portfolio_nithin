@@ -28,6 +28,7 @@ document.getElementById("app").innerHTML = `
       ${link("https://github.com/nithinskumar866", "GitHub")}
       ${link("https://www.linkedin.com/in/nithin-s-52292b278", "LinkedIn")}
       <a href="/">Explore the 3D room</a>
+      <a href="/personal/">Off the clock: my personal room</a>
     </nav>
   </header>
 
