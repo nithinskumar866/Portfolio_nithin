@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { PROJECTS, SECTIONS, SECTION_ORDER, mountSection } from "../content.js";
 import { createOpenBook } from "../openbook.js";
+import { dress } from "../outfit.js";
+import { createHotspots, fovFor, isPortrait, panelShift, pickNear, tapSlop } from "../mobile.js";
 import { createTour, hasSeenTour } from "../tour.js";
 import { createMonitor } from "../monitor.js";
 import { createMatch } from "./match.js";
@@ -38,12 +40,11 @@ const STOPS = {
   contact: { pos: [7.6, 2.5, 2.6], look: [3.6, 0.85, -0.4] },
 };
 
-if (innerWidth < 800) STOPS.home.look = [0.2, 0.4, 0.2];
-{
-  // Square on to the TV on the left wall.
-  const d = innerWidth < 800 ? 4.4 : 3.0;
-  STOPS.tv = { pos: [-5.93 + d, 1.85, 4.85], look: [-5.93, 1.75, 4.85] };
-}
+const HOME_LOOK = { wide: STOPS.home.look, portrait: [0.2, 0.4, 0.2] };
+if (isPortrait()) STOPS.home.look = HOME_LOOK.portrait;
+// Square on to the TV on the left wall, further back in portrait so the whole screen fits.
+const tvStop = () => ({ pos: [-5.93 + (isPortrait() ? 4.4 : 3.0), 1.85, 4.85], look: [-5.93, 1.75, 4.85] });
+STOPS.tv = tvStop();
 STOPS.publications = { pos: [-1.2, 3.0, 1.3], look: [-4.9, 2.8, 1.3] };
 STOPS.future = { pos: [1.0, 3.25, -1.8], look: [1.05, 3.35, -6.0] };
 STOPS.poster = { pos: [-4.15, 3.0, -2.6], look: [-4.15, 3.0, -6.0] };
@@ -52,6 +53,7 @@ STOPS.guestbook = { pos: [4.65, 2.75, -1.7], look: [5.05, 2.45, -6.0] };
 STOPS.scooter = { pos: [6.1, 2.3, -0.4], look: [5.05, 0.7, -4.5] };
 STOPS.phone = { pos: [0.2, 1.5, 3.2], look: [-1.0, 0.1, 1.7] };
 STOPS.heartbreak = { pos: [-1.9, 3.05, 3.2], look: [-6.0, 3.1, 3.2] };
+const phoneSpot = new THREE.Vector3(...STOPS.phone.look);
 
 const canvas = document.getElementById("scene");
 let renderer;
@@ -94,8 +96,8 @@ const station = (name) => { const g = new THREE.Group(); g.userData.station = na
 
 // Shell of the room.
 box(HALF * 2, 0.3, HALF * 2, "#5f4634", world, 0, -0.15, 0, 0.06);
-box(0.28, 5, HALF * 2, "#2b5a70", world, 0.14 - HALF, 2.5, 0, 0.05);
-box(HALF * 2, 5, 0.28, "#30667c", world, 0, 2.5, 0.14 - HALF, 0.05);
+box(0.28, 5, HALF * 2, "#cdbd9f", world, 0.14 - HALF, 2.5, 0, 0.05);
+box(HALF * 2, 5, 0.28, "#dccdb1", world, 0, 2.5, 0.14 - HALF, 0.05);
 for (let i = 0; i < 12; i++) box(1.05, 0.02, HALF * 2 - 0.1, i % 2 ? "#6e533e" : "#634936", world, -HALF + 0.525 + i * 1.05, 0.01, 0, 0.005);
 box(HALF * 2, 0.14, 0.08, "#e8dcc6", world, 0, 0.1, 0.3 - HALF, 0.02);
 box(0.08, 0.14, HALF * 2, "#e8dcc6", world, 0.3 - HALF, 0.1, 0, 0.02);
@@ -591,12 +593,11 @@ const POSE = {
   at: [1.12, 0.79, 0.02], roll: 0.62,
   hang: [[0.14, -0.3, 0.95], [0.03, -1, 0.2], [0.02, -1, 0.1]],
   hangFingers: [[0.03, -1, -0.12], [0.02, -0.95, -0.35]],
-  up: [[-0.3, -0.75, 0.15], [-0.3, 0, 0.95]], upHand: [-0.25, -0.15, 0.95],
+  up: [[-0.35, -0.4, 0.62], [-0.4, 0.12, 0.9]], upHand: [-0.3, 0.02, 0.95],
   upFingers: [[-0.15, -0.55, 0.8], [-0.05, -0.9, 0.4]],
   legL: [[1, -0.06, 0.05], [1, -0.02, -0.06]], legR: [[0.97, 0.06, -0.22], [0.96, -0.06, 0.26]],
 };
 
-const HOODIE = "#2a303d";
 const sleeper = { pose: null, chest: null, chest2: null, arm: null, head: null, base: new Map() };
 const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), p: new THREE.Quaternion(), w: new THREE.Quaternion() };
 function aimBone(bone, child, direction) {
@@ -618,18 +619,8 @@ new GLTFLoader().load("/models/sleeper.glb", (gltf) => {
     if (o.isBone) bones[o.name] = o;
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; o.raycast = () => {};
-      // Re-dress the model: a dark hoodie, jeans and white sneakers, in plain fabric without the jacket's detail maps.
-      const outfit = { Wolf3D_Outfit_Top: HOODIE, Wolf3D_Outfit_Bottom: "#2f4a72", Wolf3D_Outfit_Footwear: "#e6e1d6" }[o.material.name];
-      if (outfit) { Object.assign(o.material, { map: null, normalMap: null, roughnessMap: null, metalnessMap: null, roughness: 0.95, metalness: 0 }); o.material.color.set(outfit); o.material.needsUpdate = true; }
-      // The model's top is a long coat. Tuck its tails in at the waist and flatten the lapels and bow tie, so it reads as a hoodie.
-      // Positions here are in the model's standing pose, in metres.
-      if (o.material.name === "Wolf3D_Outfit_Top") {
-        o.material.onBeforeCompile = (shader) => {
-          shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
-            if (position.y < 0.97) transformed.y = 0.97 + (position.y - 0.97) * 0.05;
-            if (position.y > 1.0 && position.y < 1.6 && abs(position.x) < 0.17) transformed.z = min(transformed.z, position.y > 1.4 ? 0.055 : 0.125);`);
-        };
-      }
+      // Re-dress the model in a checked shirt, trousers and leather shoes (see outfit.js).
+      dress(o);
       // A warmer, slightly darker skin tone.
       if (o.material.name === "Wolf3D_Skin" || o.material.name === "Wolf3D_Body") { o.material.color.set("#cba892"); o.material.needsUpdate = true; }
       // The model's hair is fused with a hat, so it's hidden and replaced by makeHair() below.
@@ -674,6 +665,7 @@ new GLTFLoader().load("/models/sleeper.glb", (gltf) => {
   const phone = extras.placePhone(sofa, hand.x + 0.2, hand.z + 0.1);
   const at = phone.getWorldPosition(new THREE.Vector3());
   STOPS.phone = { pos: [at.x + 1.1, 1.45, at.z + 1.5], look: [at.x, 0.12, at.z] };
+  phoneSpot.set(at.x, 0.12, at.z);
 }, undefined, (err) => console.error("Could not load the character", err));
 
 // An invisible shape makes him easy to click, without testing every triangle of the model.
@@ -731,7 +723,7 @@ const camLook = new THREE.Vector3(...STOPS.home.look);
 const fromPos = new THREE.Vector3(), fromLook = new THREE.Vector3(), toPos = new THREE.Vector3(...STOPS.home.pos), toLook = new THREE.Vector3(...STOPS.home.look);
 let moveT = 0, moveDur = reduce ? 0.001 : 2.2, current = "home";
 fromPos.copy(camPos); fromLook.copy(camLook);
-let spin = 0, spinTarget = 0, shift = 0;
+let spin = 0, spinTarget = 0, shiftX = 0, shiftY = 0;
 
 const selected = { note: null, book: null, rack: null };
 let journalIndex = null, posterIndex = null, pickIndex = null;
@@ -799,7 +791,7 @@ function go(key) {
     panel.scrollTop = 0;
     requestAnimationFrame(() => { panel.scrollTop = 0; });
   }
-  [...menu.children].filter((b) => b.dataset.key).forEach((b) => b.setAttribute("aria-current", String(b.dataset.key === key)));
+  [...menu.children].filter((b) => b.dataset.key).forEach((b) => { b.setAttribute("aria-current", String(b.dataset.key === key)); if (b.dataset.key === key && menu.scrollWidth > menu.clientWidth) b.scrollIntoView({ block: "nearest", inline: "center", behavior: reduce ? "auto" : "smooth" }); });
   hideTip();
 }
 document.getElementById("close").addEventListener("click", () => go("home"));
@@ -826,7 +818,7 @@ addEventListener("wheel", (e) => {
 // Pointer: hover, click and drag.
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), pointer = { x: 0, y: 0 };
 const tip_ = document.getElementById("tip");
-let hovered = null, dragging = false, moved = 0, lastX = 0;
+let hovered = null, dragging = false, moved = 0, lastX = 0, lastY = 0;
 const hideTip = () => { tip_.style.opacity = 0; hovered = null; canvas.classList.remove("pointing"); };
 function pick(e) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -841,13 +833,13 @@ function pick(e) {
   }
   return null;
 }
-canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
+canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
 canvas.addEventListener("pointermove", (e) => {
   pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = (e.clientY / innerHeight) * 2 - 1;
   if (dragging) {
-    moved += Math.abs(e.clientX - lastX);
+    moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
     if (current === "home") spinTarget = THREE.MathUtils.clamp(spinTarget + (e.clientX - lastX) * 0.004, -0.62, 0.62);
-    lastX = e.clientX;
+    lastX = e.clientX; lastY = e.clientY;
     hideTip();
     return;
   }
@@ -860,14 +852,18 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerleave", hideTip);
 canvas.addEventListener("pointerup", (e) => {
   dragging = false; canvas.classList.remove("dragging");
-  if (moved < 6) { const s = pick(e); if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
+  if (moved < tapSlop(e)) { const s = pickNear(pick, e); if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
 });
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = camera.aspect < 0.8 ? 60 : 30;
+  camera.fov = fovFor(current === "home");
   camera.updateProjectionMatrix();
+  STOPS.home.look = isPortrait() ? HOME_LOOK.portrait : HOME_LOOK.wide;
+  STOPS.tv = tvStop();
+  if (current === "tv") { toPos.set(...STOPS.tv.pos); if (moveT >= 1) camPos.copy(toPos); }
+  if (current === "home") { toLook.set(...STOPS.home.look); if (moveT >= 1) camLook.copy(toLook); }
 }
 addEventListener("resize", resize); resize();
 
@@ -881,6 +877,17 @@ const projectToScreen = (v) => {
   return { x: (projected.x * 0.5 + 0.5) * innerWidth, y: (-projected.y * 0.5 + 0.5) * innerHeight };
 };
 tour = createTour({ anchors: STOP_ANCHORS, project: projectToScreen, setPointing: (p, key) => { pointing = p; walkTo(key); } });
+const spot = (k) => new THREE.Vector3(...STOPS[k].look);
+const hotspots = createHotspots([
+  ...SECTION_ORDER.map((k) => ({ key: k, label: SECTIONS[k].label, anchor: STOP_ANCHORS[k] })),
+  ...["publications", "future", "films", "guestbook"].map((k) => ({ key: k, label: EXTRA_SECTIONS[k].label, anchor: spot(k) })),
+  { key: "tv", label: "TV", anchor: spot("tv"), offMenu: true },
+  { key: "poster", label: "Quote wall", anchor: spot("poster"), offMenu: true },
+  { key: "heartbreak", label: EXTRA_SECTIONS.heartbreak.label, anchor: spot("heartbreak"), offMenu: true },
+  { key: "scooter", label: EXTRA_SECTIONS.scooter.label, anchor: spot("scooter"), offMenu: true },
+  { key: "phone", label: EXTRA_SECTIONS.phone.label, anchor: phoneSpot, offMenu: true },
+], projectToScreen, (k) => (k === "poster" ? openPoster(0) : go(k)));
+const panelEl = document.getElementById("panel");
 const groups = [desk, shelf, board, rack, sofa, mail];
 const baseY = new Map(groups.map((g) => [g, g.position.y]));
 const clockNow = () => { const d = new Date(); return [(d.getHours() % 12 + d.getMinutes() / 60) / 12, d.getMinutes() / 60]; };
@@ -897,10 +904,11 @@ function render() {
     const k = ease(moveT);
     camPos.lerpVectors(fromPos, toPos, k); camLook.lerpVectors(fromLook, toLook, k);
   }
-  const wide = innerWidth > 800;
-  const shiftTarget = current === "home" || current === "tv" || current === "poster" ? 0 : wide ? Math.min(470, innerWidth * 0.34) / 2 : innerHeight * 0.3;
-  shift += (shiftTarget - shift) * (reduce ? 1 : 0.08);
-  camera.setViewOffset(innerWidth, innerHeight, wide ? shift : 0, wide ? 0 : shift, innerWidth, innerHeight);
+  const clear = current === "home" || current === "tv" || current === "poster" ? { x: 0, y: 0 } : panelShift(panelEl);
+  shiftX += (clear.x - shiftX) * (reduce ? 1 : 0.08); shiftY += (clear.y - shiftY) * (reduce ? 1 : 0.08);
+  const fov = fovFor(current === "home");
+  if (Math.abs(fov - camera.fov) > 0.01) camera.fov += (fov - camera.fov) * (reduce ? 1 : 0.08);
+  camera.setViewOffset(innerWidth, innerHeight, shiftX, shiftY, innerWidth, innerHeight);
   spin += (spinTarget - spin) * 0.09;
   world.rotation.y = spin;
   const sway = current === "home" && !reduce ? 1 : 0.15;
@@ -988,6 +996,7 @@ function render() {
     p.g.rotation.z = p.tilt * (1 - p.o);
   });
   openBook.update(selected.book);
+  hotspots.update(current === "home" && moveT >= 1 && !tour.isActive());
   if (reduce) { zs.forEach((item, i) => { item.z.position.set(-1.05 + i * 0.12, 1.3 + i * 0.28, 0.2); const size = 0.12 + i * 0.07; item.z.scale.set(size, size, 1); item.m.opacity = 0.9; }); robot.rotation.y = 0.72; }
   if ((shadowFrame = (shadowFrame + 1) % 2) === 0) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);

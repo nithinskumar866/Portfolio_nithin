@@ -17,6 +17,7 @@ body.watching::after {
 }
 @keyframes watch-hint { from { opacity: 0; transform: translate(-50%, -8px); } }
 @media (prefers-reduced-motion: reduce) { body.watching::after { animation: none; } }
+@media (pointer: coarse) { body.watching::after { content: "Tap anywhere to go back to the room"; } }
 
 /* A midnight-navy backdrop instead of the professional room's purple. */
 :root { --night: #0c1424; }

@@ -1,6 +1,6 @@
 /* Idea: dawn after an all-nighter. Nithin sleeps on the sofa while his robot shows visitors around. */
 :root {
-  --night: #1d1828; --panel: #f6efe2; --panel-ink: #1d2230; --panel-soft: #565b6b; --line: #1d223024;
+  --night: #0c1424; --panel: #f6efe2; --panel-ink: #1d2230; --panel-soft: #565b6b; --line: #1d223024;
   --cream: #f6efe2; --dim: #a9b1c4; --amber: #ffb35c; --coral: #d9583f;
   --display: "Syne", "Arial Black", sans-serif; --body: "DM Sans", "Segoe UI", sans-serif; --mono: "DM Mono", Consolas, monospace;
 }
@@ -17,9 +17,11 @@ a { color: inherit; }
 h1 { font: 800 clamp(40px, 5vw, 76px)/.95 var(--display); letter-spacing: -.03em; }
 .brand p { margin-top: 12px; font-size: clamp(16px, 1.5vw, 20px); color: var(--dim); max-width: 16em; }
 .brand b { color: var(--amber); font-weight: 500; }
+/* The intro can overlap the light walls, so a soft navy halo keeps it readable. */
+.brand h1, .brand p { text-shadow: 0 0 2px var(--night), 0 1px 14px var(--night), 0 0 28px var(--night); }
 body.open .brand { opacity: 0; transform: translateY(-14px); }
 
-.menu { position: fixed; left: 50%; bottom: clamp(14px, 3vh, 28px); transform: translateX(-50%); z-index: 3; display: flex; gap: 2px; padding: 5px; background: #1d1828d9; border: 1px solid #ffffff22; border-radius: 999px; backdrop-filter: blur(10px); max-width: calc(100vw - 20px); overflow-x: auto; scrollbar-width: none; }
+.menu { position: fixed; left: 50%; bottom: clamp(14px, 3vh, 28px); transform: translateX(-50%); z-index: 3; display: flex; gap: 2px; padding: 5px; background: #0c1424d9; border: 1px solid #ffffff22; border-radius: 999px; backdrop-filter: blur(10px); max-width: calc(100vw - 20px); overflow-x: auto; scrollbar-width: none; }
 .menu button { padding: 8px 15px; border-radius: 999px; font-size: 14px; color: var(--dim); white-space: nowrap; transition: background .2s, color .2s; }
 .menu button:hover { color: var(--cream); }
 .menu button[aria-current="true"] { background: var(--cream); color: var(--panel-ink); }
@@ -32,10 +34,46 @@ body.open #panel { transform: none; visibility: visible; }
 #loader { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: var(--night); font: 700 22px var(--display); transition: opacity .7s; }
 #fallback { display: none; position: fixed; inset: 0; overflow: auto; padding: 24px; }
 
-@media (max-width: 800px) {
-  #panel { top: auto; left: 10px; right: 10px; bottom: 66px; width: auto; height: 62vh; transform: translateY(calc(100% + 80px)); }
-  .brand p { max-width: 18em; }
+/* Portrait phones: the panel is a sheet that slides up from the bottom. */
+@media (max-width: 800px) and (orientation: portrait) {
+  #panel { top: auto; left: 10px; right: 10px; bottom: 66px; width: auto; height: 62vh; height: 62dvh; transform: translateY(calc(100% + 80px)); }
 }
+@media (max-width: 800px) { .brand p { max-width: 18em; } }
+
+/* Phones on their side: a short screen, so a slimmer title, a side panel that uses the full height, and a tighter menu. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .brand { top: 12px; left: 16px; }
+  h1 { font-size: 30px; }
+  .brand p { margin-top: 6px; font-size: 13px; max-width: 15em; }
+  #panel { top: 8px; right: 8px; bottom: 58px; width: min(420px, 52vw); padding: 18px 18px 14px; border-radius: 14px; }
+  .menu { bottom: 8px; padding: 3px; }
+  .menu button { padding: 7px 12px; font-size: 13px; }
+  #bubble { bottom: 56px; left: auto; right: 10px; width: min(400px, 60vw); padding: 12px 14px; }
+  #bubble p { font-size: 14px; }
+}
+
+/* Fingers: larger targets, and a fade at the menu's edges so it's clear it scrolls. */
+@media (pointer: coarse) {
+  .menu button { min-height: 40px; }
+  #close { width: 44px; height: 44px; right: 12px; top: 12px; }
+}
+@media (pointer: coarse) and (max-width: 800px) {
+  .menu { mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+}
+
+/* Touch screens get a tappable label over each object in the room, in place of hover tips. */
+.hotspots { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity .35s; }
+.hotspots.show { opacity: 1; }
+.hotspots button { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; min-height: 44px; margin: -22px 0 0 -11px; padding: 0 6px; pointer-events: none; }
+.hotspots.show button { pointer-events: auto; }
+.hotspots button.flip { flex-direction: row-reverse; translate: -100% 0; margin-left: 11px; }
+.hotspots button.bare span { display: none; }
+.hotspots button.bare { translate: none; margin-left: -22px; padding: 0 6px; min-width: 44px; justify-content: center; }
+.hotspots button[hidden] { display: none; }
+.hotspots i { width: 11px; height: 11px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px #ffb35c40; animation: hotspot-pulse 2.2s ease-out infinite; flex: none; }
+.hotspots span { padding: 3px 8px; border-radius: 999px; background: #0c1424d9; border: 1px solid #ffffff2a; font-size: 11.5px; font-weight: 600; color: var(--cream); white-space: nowrap; backdrop-filter: blur(6px); }
+@keyframes hotspot-pulse { 0% { box-shadow: 0 0 0 0 #ffb35c80; } 70%, 100% { box-shadow: 0 0 0 9px #ffb35c00; } }
+@media (prefers-reduced-motion: reduce) { .hotspots i { animation: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* Information panel: glass tinted with the colour of the object that opened it. */

@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { PROJECTS, SECTIONS, SECTION_ORDER, mountSection } from "./content.js";
 import { createOpenBook } from "./openbook.js";
+import { dress } from "./outfit.js";
+import { createHotspots, fovFor, isPortrait, panelShift, pickNear, tapSlop } from "./mobile.js";
 import { createTour, hasSeenTour } from "./tour.js";
 import { createMonitor } from "./monitor.js";
 import "@fontsource/syne/700.css";
@@ -29,7 +31,8 @@ const STOPS = {
   contact: { pos: [7.6, 2.5, 2.6], look: [3.6, 0.85, -0.4] },
 };
 
-if (innerWidth < 800) STOPS.home.look = [0.4, 0.4, 0.4];
+const HOME_LOOK = { wide: STOPS.home.look, portrait: [0.4, 0.4, 0.4] };
+if (isPortrait()) STOPS.home.look = HOME_LOOK.portrait;
 
 const canvas = document.getElementById("scene");
 let renderer;
@@ -49,7 +52,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color("#1d1828");
+scene.background = new THREE.Color("#0c1424");
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
 const world = new THREE.Group();
 scene.add(world);
@@ -69,8 +72,8 @@ const station = (name) => { const g = new THREE.Group(); g.userData.station = na
 
 // Shell of the room.
 box(8.4, 0.3, 8.4, "#5f4634", world, 0, -0.15, 0, 0.06);
-box(0.28, 5, 8.4, "#2b5a70", world, -4.06, 2.5, 0, 0.05);
-box(8.4, 5, 0.28, "#30667c", world, 0, 2.5, -4.06, 0.05);
+box(0.28, 5, 8.4, "#cdbd9f", world, -4.06, 2.5, 0, 0.05);
+box(8.4, 5, 0.28, "#dccdb1", world, 0, 2.5, -4.06, 0.05);
 for (let i = 0; i < 8; i++) box(1, 0.02, 8.3, i % 2 ? "#6e533e" : "#634936", world, -3.5 + i, 0.01, 0, 0.005);
 box(8.4, 0.14, 0.08, "#e8dcc6", world, 0, 0.1, -3.9, 0.02);
 box(0.08, 0.14, 8.4, "#e8dcc6", world, -3.9, 0.1, 0, 0.02);
@@ -289,9 +292,8 @@ new GLTFLoader().load("/models/sleeper.glb", (gltf) => {
     if (o.isBone) bones[o.name] = o;
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; o.raycast = () => {};
-      // Re-dress the model: plain fabric colours instead of its tan outfit, which read as bare skin.
-      const outfit = { Wolf3D_Outfit_Top: "#2f3644", Wolf3D_Outfit_Bottom: "#2f4a72", Wolf3D_Outfit_Footwear: "#e6e1d6" }[o.material.name];
-      if (outfit) { o.material.map = null; o.material.color.set(outfit); o.material.roughness = 0.9; o.material.metalness = 0; o.material.needsUpdate = true; }
+      // Re-dress the model in a checked shirt, trousers and leather shoes (see outfit.js).
+      dress(o);
     }
   });
   // Face down along the sofa with the head at the pillow, rolled a little so his back faces the room.
@@ -374,7 +376,7 @@ const camLook = new THREE.Vector3(...STOPS.home.look);
 const fromPos = new THREE.Vector3(), fromLook = new THREE.Vector3(), toPos = new THREE.Vector3(...STOPS.home.pos), toLook = new THREE.Vector3(...STOPS.home.look);
 let moveT = 0, moveDur = reduce ? 0.001 : 2.2, current = "home";
 fromPos.copy(camPos); fromLook.copy(camLook);
-let spin = 0, spinTarget = 0, shift = 0;
+let spin = 0, spinTarget = 0, shiftX = 0, shiftY = 0;
 
 const selected = { note: null, book: null, rack: null };
 let flagUntil = 0, tour = null, pointing = null;
@@ -422,7 +424,7 @@ function go(key) {
     panel.scrollTop = 0;
     requestAnimationFrame(() => { panel.scrollTop = 0; });
   }
-  [...menu.children].filter((b) => b.dataset.key).forEach((b) => b.setAttribute("aria-current", String(b.dataset.key === key)));
+  [...menu.children].filter((b) => b.dataset.key).forEach((b) => { b.setAttribute("aria-current", String(b.dataset.key === key)); if (b.dataset.key === key && menu.scrollWidth > menu.clientWidth) b.scrollIntoView({ block: "nearest", inline: "center", behavior: reduce ? "auto" : "smooth" }); });
   hideTip();
 }
 document.getElementById("close").addEventListener("click", () => go("home"));
@@ -449,7 +451,7 @@ addEventListener("wheel", (e) => {
 // Pointer: hover, click and drag.
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), pointer = { x: 0, y: 0 };
 const tip_ = document.getElementById("tip");
-let hovered = null, dragging = false, moved = 0, lastX = 0;
+let hovered = null, dragging = false, moved = 0, lastX = 0, lastY = 0;
 const hideTip = () => { tip_.style.opacity = 0; hovered = null; canvas.classList.remove("pointing"); };
 function pick(e) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -462,13 +464,13 @@ function pick(e) {
   }
   return null;
 }
-canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
+canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
 canvas.addEventListener("pointermove", (e) => {
   pointer.x = (e.clientX / innerWidth) * 2 - 1; pointer.y = (e.clientY / innerHeight) * 2 - 1;
   if (dragging) {
-    moved += Math.abs(e.clientX - lastX);
+    moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
     if (current === "home") spinTarget = THREE.MathUtils.clamp(spinTarget + (e.clientX - lastX) * 0.004, -0.62, 0.62);
-    lastX = e.clientX;
+    lastX = e.clientX; lastY = e.clientY;
     hideTip();
     return;
   }
@@ -481,14 +483,16 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerleave", hideTip);
 canvas.addEventListener("pointerup", (e) => {
   dragging = false; canvas.classList.remove("dragging");
-  if (moved < 6) { const s = pick(e); if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
+  if (moved < tapSlop(e)) { const s = pickNear(pick, e); if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
 });
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = camera.aspect < 0.8 ? 60 : 30;
+  camera.fov = fovFor(current === "home");
   camera.updateProjectionMatrix();
+  STOPS.home.look = isPortrait() ? HOME_LOOK.portrait : HOME_LOOK.wide;
+  if (current === "home") { toLook.set(...STOPS.home.look); if (moveT >= 1) camLook.copy(toLook); }
 }
 addEventListener("resize", resize); resize();
 
@@ -502,6 +506,8 @@ const projectToScreen = (v) => {
   return { x: (projected.x * 0.5 + 0.5) * innerWidth, y: (-projected.y * 0.5 + 0.5) * innerHeight };
 };
 tour = createTour({ anchors: STOP_ANCHORS, project: projectToScreen, setPointing: (p, key) => { pointing = p; walkTo(key); } });
+const hotspots = createHotspots([...SECTION_ORDER.map((k) => ({ key: k, label: SECTIONS[k].label, anchor: STOP_ANCHORS[k] }))], projectToScreen, (k) => go(k));
+const panelEl = document.getElementById("panel");
 const groups = [desk, shelf, board, rack, sofa, mail];
 const baseY = new Map(groups.map((g) => [g, g.position.y]));
 const clockNow = () => { const d = new Date(); return [(d.getHours() % 12 + d.getMinutes() / 60) / 12, d.getMinutes() / 60]; };
@@ -518,10 +524,11 @@ function render() {
     const k = ease(moveT);
     camPos.lerpVectors(fromPos, toPos, k); camLook.lerpVectors(fromLook, toLook, k);
   }
-  const wide = innerWidth > 800;
-  const shiftTarget = current === "home" ? 0 : wide ? Math.min(470, innerWidth * 0.34) / 2 : innerHeight * 0.3;
-  shift += (shiftTarget - shift) * (reduce ? 1 : 0.08);
-  camera.setViewOffset(innerWidth, innerHeight, wide ? shift : 0, wide ? 0 : shift, innerWidth, innerHeight);
+  const clear = current === "home" ? { x: 0, y: 0 } : panelShift(panelEl);
+  shiftX += (clear.x - shiftX) * (reduce ? 1 : 0.08); shiftY += (clear.y - shiftY) * (reduce ? 1 : 0.08);
+  const fov = fovFor(current === "home");
+  if (Math.abs(fov - camera.fov) > 0.01) camera.fov += (fov - camera.fov) * (reduce ? 1 : 0.08);
+  camera.setViewOffset(innerWidth, innerHeight, shiftX, shiftY, innerWidth, innerHeight);
   spin += (spinTarget - spin) * 0.09;
   world.rotation.y = spin;
   const sway = current === "home" && !reduce ? 1 : 0.15;
@@ -597,6 +604,7 @@ function render() {
     });
   }
   openBook.update(selected.book);
+  hotspots.update(current === "home" && moveT >= 1 && !tour.isActive());
   if (reduce) { zs.forEach((item, i) => { item.z.position.set(-1.05 + i * 0.12, 1.3 + i * 0.28, 0.2); const size = 0.12 + i * 0.07; item.z.scale.set(size, size, 1); item.m.opacity = 0.9; }); robot.rotation.y = 0.72; }
   renderer.render(scene, camera);
   tour.place();
