@@ -615,6 +615,8 @@ function aimBone(bone, child, direction) {
   bone.quaternion.copy(scratch.p.invert().multiply(scratch.q).multiply(scratch.w));
   bone.updateWorldMatrix(false, true);
 }
+let sleeperReady;
+const sleeperLoaded = new Promise((resolve) => { sleeperReady = resolve; });
 new GLTFLoader().load("/models/sleeper.glb", (gltf) => {
   const person = gltf.scene;
   const bones = {};
@@ -669,7 +671,8 @@ new GLTFLoader().load("/models/sleeper.glb", (gltf) => {
   const at = phone.getWorldPosition(new THREE.Vector3());
   STOPS.phone = { pos: [at.x + 1.1, 1.45, at.z + 1.5], look: [at.x, 0.12, at.z] };
   phoneSpot.set(at.x, 0.12, at.z);
-}, undefined, (err) => console.error("Could not load the character", err));
+  sleeperReady();
+}, undefined, (err) => { console.error("Could not load the character", err); sleeperReady(); });
 
 // An invisible shape makes him easy to click, without testing every triangle of the model.
 const sleeperHit = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.6, 0.8), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
@@ -718,7 +721,8 @@ const mkBtn = (key, text) => { const b = document.createElement("button"); b.tex
 mkBtn("home", "Room");
 order.forEach((k) => mkBtn(k, SECTIONS[k].label));
 for (const k of ["publications", "future", "films", "guestbook"]) mkBtn(k, EXTRA_SECTIONS[k].label);
-const ALL_STOPS = ["home", ...order, "publications", "future", "films", "guestbook"];
+// Arrow keys and the wheel step through these. The last four aren't in the menu, so this is how a keyboard reaches them.
+const ALL_STOPS = ["home", ...order, "publications", "future", "films", "guestbook", "tv", "heartbreak", "scooter", "phone"];
 const tourBtn = document.createElement("button"); tourBtn.textContent = "Take the tour"; tourBtn.className = "tour-btn"; tourBtn.addEventListener("click", () => { go("home"); tour.start(); }); menu.append(tourBtn);
 const simpleLink = document.createElement("a"); simpleLink.href = "/simple.html"; simpleLink.textContent = "Simple view"; simpleLink.className = "simple-link"; menu.append(simpleLink);
 
@@ -745,27 +749,96 @@ const cardHooks = {
 // Where the robot stands for each stop. It walks around the sofa instead of through it.
 const STANDS = { home: [2.95, 2.35], about: [-2.95, -0.75], projects: [2.05, -1.35 - G], experience: [-1.4, -2.45 - G], skills: [2.5, -1.75 - G], certificates: [-2.65 - G, -0.55], contact: [2.85, 0.35], tv: [-4.4, 6.0], publications: [-3.0, 3.6], future: [-1.3, -3.5], poster: [-1.6, -3.4], films: [-1.5, -4.6], heartbreak: [-4.5, 4.6], guestbook: [2.4, -2.8], scooter: [3.3, -2.6], phone: [0.9, 2.8] };
 let robotPath = [], robotSpeed = 0;
+// The robot plans its walk on a floor grid, around everything standing on the floor, so it never walks through furniture.
+const NAV = { cell: 0.2, radius: 0.38 };
+NAV.n = Math.ceil((HALF * 2) / NAV.cell);
+const navBox = new THREE.Box3(), navMat = new THREE.Matrix4(), navInv = new THREE.Matrix4();
+function buildNavGrid() {
+  const { n, cell, radius } = NAV, blocked = new Uint8Array(n * n);
+  world.updateMatrixWorld(true);
+  navInv.copy(world.matrixWorld).invert();
+  world.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || !o.visible || o.material?.colorWrite === false || !o.geometry) return;
+    for (let p = o; p; p = p.parent) { if (p.userData.station === "guide") return; if (!p.visible) return; }
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    // The mesh's bounds in the room's own coordinates, so turning the room by dragging doesn't move the obstacles.
+    navBox.copy(o.geometry.boundingBox).applyMatrix4(navMat.multiplyMatrices(navInv, o.matrixWorld));
+    const sx = navBox.max.x - navBox.min.x, sz = navBox.max.z - navBox.min.z, sy = navBox.max.y - navBox.min.y;
+    // Only things standing on the floor and taller than a rug count; walls and the floor itself are left to the room's edge.
+    if (navBox.min.y > 0.6 || navBox.max.y < 0.25 || sy < 0.15 || sx > 5 || sz > 5) return;
+    const x0 = Math.max(0, Math.floor((navBox.min.x - radius + HALF) / cell)), x1 = Math.min(n - 1, Math.floor((navBox.max.x + radius + HALF) / cell));
+    const z0 = Math.max(0, Math.floor((navBox.min.z - radius + HALF) / cell)), z1 = Math.min(n - 1, Math.floor((navBox.max.z + radius + HALF) / cell));
+    for (let zi = z0; zi <= z1; zi++) for (let xi = x0; xi <= x1; xi++) blocked[zi * n + xi] = 1;
+  });
+  // Keep clear of the two walls (the -x and -z sides), and a step back from the open front and right edges of the floor.
+  const wall = Math.ceil((0.3 + radius) / cell), lip = 1;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < wall; k++) blocked[k * n + i] = blocked[i * n + k] = 1;
+    for (let k = 0; k < lip; k++) blocked[(n - 1 - k) * n + i] = blocked[i * n + (n - 1 - k)] = 1;
+  }
+  return blocked;
+}
+const toCell = (v) => Math.min(NAV.n - 1, Math.max(0, Math.floor((v + HALF) / NAV.cell)));
+const toWorld = (i) => -HALF + (i + 0.5) * NAV.cell;
+// A* over the grid, then string-pulling so the robot walks in a few straight legs instead of a staircase.
+function planWalk(from, to) {
+  const { n } = NAV, blocked = buildNavGrid();
+  const start = toCell(from[1]) * n + toCell(from[0]), goal = toCell(to[1]) * n + toCell(to[0]);
+  blocked[start] = blocked[goal] = 0;
+  const g = new Float32Array(n * n).fill(Infinity), came = new Int32Array(n * n).fill(-1), closed = new Uint8Array(n * n);
+  const h = (i) => Math.hypot((i % n) - (goal % n), Math.floor(i / n) - Math.floor(goal / n));
+  const open = [start]; g[start] = 0;
+  while (open.length) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (g[open[i]] + h(open[i]) < g[open[bi]] + h(open[bi])) bi = i;
+    const cur = open.splice(bi, 1)[0];
+    if (cur === goal) break;
+    closed[cur] = 1;
+    const cx = cur % n, cz = Math.floor(cur / n);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const nx = cx + dx, nz = cz + dz; if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+      const ni = nz * n + nx; if (blocked[ni] || closed[ni]) continue;
+      if (dx && dz && (blocked[cz * n + nx] || blocked[nz * n + cx])) continue; // no cutting corners
+      const cost = g[cur] + (dx && dz ? Math.SQRT2 : 1);
+      if (cost < g[ni]) { if (g[ni] === Infinity) open.push(ni); g[ni] = cost; came[ni] = cur; }
+    }
+  }
+  if (came[goal] === -1 && goal !== start) return [to]; // no route found: walk straight, as before
+  const cells = []; for (let i = goal; i !== -1; i = came[i]) cells.unshift(i);
+  const clear = (a, b) => {
+    const ax = a % n, az = Math.floor(a / n), bx = b % n, bz = Math.floor(b / n), steps = Math.ceil(Math.hypot(bx - ax, bz - az) * 2);
+    for (let k = 1; k < steps; k++) { const x = Math.round(ax + ((bx - ax) * k) / steps), z = Math.round(az + ((bz - az) * k) / steps); if (blocked[z * n + x]) return false; }
+    return true;
+  };
+  const legs = []; let anchor = 0;
+  for (let i = 2; i < cells.length; i++) if (!clear(cells[anchor], cells[i])) { anchor = i - 1; legs.push([toWorld(cells[anchor] % n), toWorld(Math.floor(cells[anchor] / n))]); }
+  legs.push(to);
+  return legs;
+}
 function walkTo(key) {
   const [x, z] = STANDS[key] ?? STANDS.home;
   if (reduce) { robot.position.x = x; robot.position.z = z; return; }
-  robotPath = [];
-  const a = robot.position, sofaZ = 1.0;
-  if ((a.z - sofaZ) * (z - sofaZ) < 0) {
-    const cross = a.x + ((x - a.x) * (sofaZ - a.z)) / (z - a.z);
-    if (cross > -2.3 && cross < 1.5) robotPath.push(a.x + x > -0.8 ? [1.75, sofaZ] : [-2.75, sofaZ]);
-  }
-  robotPath.push([x, z]);
+  robotPath = planWalk([robot.position.x, robot.position.z], [x, z]);
 }
 
-function openPoster(i) {
+function openPoster(i, fromHistory = false) {
   const p = posters[i].base;
   STOPS.poster = { pos: [p.x, p.y, p.z + 3.7], look: [p.x, p.y, p.z] };
-  go("poster"); posterIndex = i;
+  go("poster", fromHistory); posterIndex = i;
 }
 function openJournal(i) { journalIndex = i; go("publications"); }
-function go(key) {
+let ignorePop = false, keyboardNav = false;
+const isStop = (key) => key === "tv" || key === "poster" || Boolean(SECTIONS[key] || EXTRA_SECTIONS[key]);
+function go(key, fromHistory = false) {
   const viewOnly = key === "tv" || key === "poster";
-  if (key !== "home" && !viewOnly && !SECTIONS[key] && !EXTRA_SECTIONS[key]) return;
+  if (key !== "home" && !isStop(key)) return;
+  if (!fromHistory) {
+    // Only step back over an entry this page pushed; a deep link's own entry is rewritten instead, or Back would leave the site.
+    const st = history.state;
+    if (key !== "home") { if (st?.stop) history.replaceState({ stop: key, pushed: st.pushed }, "", `#${key}`); else history.pushState({ stop: key, pushed: true }, "", `#${key}`); }
+    else if (st?.pushed) { ignorePop = true; history.back(); }
+    else if (st?.stop) history.replaceState(null, "", location.pathname);
+  }
   current = key;
   const stop = STOPS[key];
   fromPos.copy(camPos); fromLook.copy(camLook);
@@ -794,11 +867,21 @@ function go(key) {
     else mountSection(key, content, cardHooks);
     panel.scrollTop = 0;
     requestAnimationFrame(() => { panel.scrollTop = 0; });
+    // Opened from the keyboard: move focus into the card, so Tab carries on inside it.
+    const heading = content.querySelector("h2");
+    if (keyboardNav && heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
   }
   [...menu.children].filter((b) => b.dataset.key).forEach((b) => { b.setAttribute("aria-current", String(b.dataset.key === key)); if (b.dataset.key === key && menu.scrollWidth > menu.clientWidth) b.scrollIntoView({ block: "nearest", inline: "center", behavior: reduce ? "auto" : "smooth" }); });
   hideTip();
 }
 document.getElementById("close").addEventListener("click", () => go("home"));
+addEventListener("popstate", (e) => {
+  if (ignorePop) { ignorePop = false; return; }
+  const key = e.state?.stop ?? location.hash.slice(1);
+  if (key === "poster") openPoster(0, true); else go(isStop(key) ? key : "home", true);
+});
+addEventListener("keydown", () => { keyboardNav = true; }, { capture: true });
+addEventListener("pointerdown", () => { keyboardNav = false; }, { capture: true });
 addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea") && e.key !== "Escape") return;
   if (e.key === "Escape") { if (tour.isActive()) tour.end(); else go("home"); return; }
@@ -1068,8 +1151,14 @@ world.traverse((o) => {
 });
 renderer.setAnimationLoop(render);
 render();
+// Keep the loader up until Nithin is on the sofa (at most 6 s), so nobody sees an empty sofa with Zs floating over it.
 const loader = document.getElementById("loader");
-requestAnimationFrame(() => { loader.style.opacity = 0; setTimeout(() => loader.remove(), 700); });
+const roomReady = Promise.race([sleeperLoaded, new Promise((r) => setTimeout(r, 6000))]);
+roomReady.then(() => requestAnimationFrame(() => { loader.style.opacity = 0; setTimeout(() => loader.remove(), 700); }));
 [...menu.children][0].setAttribute("aria-current", "true");
-if (!hasSeenTour(TOUR_KEY)) setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 2300);
-if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, camera, world, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
+{
+  const key = location.hash.slice(1);
+  if (isStop(key)) { history.replaceState({ stop: key, pushed: false }, "", `#${key}`); if (key === "poster") openPoster(0, true); else go(key, true); }
+}
+if (!hasSeenTour(TOUR_KEY)) roomReady.then(() => setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 1800));
+if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, camera, world, planWalk, STANDS, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
