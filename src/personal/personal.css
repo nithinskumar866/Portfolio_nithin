@@ -31,3 +31,6 @@ body.watching::after {
 .reel .scene strong { font: 700 17px/1.25 var(--display); }
 .reel .scene span { font-size: 14px; color: var(--dim); }
 .reel .fade { font: 500 12px var(--mono); letter-spacing: .3em; text-align: right; color: var(--dim); }
+
+/* A soft vignette pulls the eye to the middle of the room. It sits above the scene but under everything you can click. */
+body::before { content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 75% 70% at 50% 52%, transparent 55%, #060b16 100%); opacity: .55; }

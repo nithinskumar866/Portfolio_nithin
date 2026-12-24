@@ -40,12 +40,15 @@ const STOPS = {
   contact: { pos: [7.6, 2.5, 2.6], look: [3.6, 0.85, -0.4] },
 };
 
+// On a tall phone screen the room is seen from higher up, so its floor fills more of the height instead of a thin strip.
 const HOME_LOOK = { wide: STOPS.home.look, portrait: [0.2, 0.4, 0.2] };
-if (isPortrait()) STOPS.home.look = HOME_LOOK.portrait;
+const HOME_POS = { wide: STOPS.home.pos, portrait: [14.3, 18.2, 14.3] };
+if (isPortrait()) { STOPS.home.look = HOME_LOOK.portrait; STOPS.home.pos = HOME_POS.portrait; }
 // Square on to the TV on the left wall, further back in portrait so the whole screen fits.
 const tvStop = () => ({ pos: [-5.93 + (isPortrait() ? 4.4 : 3.0), 1.85, 4.85], look: [-5.93, 1.75, 4.85] });
 STOPS.tv = tvStop();
-STOPS.publications = { pos: [-1.2, 3.0, 1.3], look: [-4.9, 2.8, 1.3] };
+// Far enough back that the opened journal (it floats out to the reading spot) fits beside the panel, aimed at its middle.
+STOPS.publications = { pos: [0.0, 2.95, 1.3], look: [-4.9, 2.6, 1.3] };
 STOPS.future = { pos: [1.0, 3.25, -1.8], look: [1.05, 3.35, -6.0] };
 STOPS.poster = { pos: [-4.15, 3.0, -2.6], look: [-4.15, 3.0, -6.0] };
 STOPS.films = { pos: [-1.1, 3.0, 0.5], look: [-3.95, 0.95, -4.4] };
@@ -697,6 +700,7 @@ const dustCount = 240, dustPos = new Float32Array(dustCount * 3);
 for (let i = 0; i < dustCount; i++) { dustPos[i * 3] = -5.6 + ((i * 97) % 1050) / 100; dustPos[i * 3 + 1] = 0.3 + ((i * 53) % 370) / 100; dustPos[i * 3 + 2] = -5.6 + ((i * 71) % 1050) / 100; }
 const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
 const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: "#ffd9a3", size: 0.028, transparent: true, opacity: 0.55, depthWrite: false }));
+dust.raycast = () => {};
 world.add(dust);
 
 // Lights: warm lamp indoors, cool moonlight from the window.
@@ -739,8 +743,8 @@ const cardHooks = {
 };
 
 // Where the robot stands for each stop. It walks around the sofa instead of through it.
-const STANDS = { home: [2.95, 2.35], about: [-2.95, -0.75], projects: [2.05, -1.35 - G], experience: [-1.4, -2.45 - G], skills: [2.5, -1.75 - G], certificates: [-2.65 - G, -0.55], contact: [2.85, 0.35], tv: [-4.4, 6.0], publications: [-4.3, 2.45], future: [-1.3, -3.5], poster: [-1.6, -3.4], films: [-1.5, -4.6], heartbreak: [-4.5, 4.6], guestbook: [2.4, -2.8], scooter: [3.3, -2.6], phone: [0.9, 2.8] };
-let robotPath = [];
+const STANDS = { home: [2.95, 2.35], about: [-2.95, -0.75], projects: [2.05, -1.35 - G], experience: [-1.4, -2.45 - G], skills: [2.5, -1.75 - G], certificates: [-2.65 - G, -0.55], contact: [2.85, 0.35], tv: [-4.4, 6.0], publications: [-3.0, 3.6], future: [-1.3, -3.5], poster: [-1.6, -3.4], films: [-1.5, -4.6], heartbreak: [-4.5, 4.6], guestbook: [2.4, -2.8], scooter: [3.3, -2.6], phone: [0.9, 2.8] };
+let robotPath = [], robotSpeed = 0;
 function walkTo(key) {
   const [x, z] = STANDS[key] ?? STANDS.home;
   if (reduce) { robot.position.x = x; robot.position.z = z; return; }
@@ -799,9 +803,9 @@ addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea") && e.key !== "Escape") return;
   if (e.key === "Escape") { if (tour.isActive()) tour.end(); else go("home"); return; }
   if (tour.isActive()) return;
-  const all = ALL_STOPS;
-  if (e.key === "ArrowRight") go(all[(all.indexOf(current) + 1) % all.length]);
-  if (e.key === "ArrowLeft") go(all[(all.indexOf(current) - 1 + all.length) % all.length]);
+  const all = ALL_STOPS, at = Math.max(0, all.indexOf(current));
+  if (e.key === "ArrowRight") go(all[(at + 1) % all.length]);
+  if (e.key === "ArrowLeft") go(all[(at - 1 + all.length) % all.length]);
 });
 
 // Scroll steps through the room, unless the pointer is over the panel being read.
@@ -811,8 +815,8 @@ addEventListener("wheel", (e) => {
   const now = performance.now();
   if (now < wheelLock) return;
   wheelLock = now + 1300;
-  const all = ALL_STOPS;
-  go(all[(all.indexOf(current) + (e.deltaY > 0 ? 1 : -1) + all.length) % all.length]);
+  const all = ALL_STOPS, at = Math.max(0, all.indexOf(current));
+  go(all[(at + (e.deltaY > 0 ? 1 : -1) + all.length) % all.length]);
 }, { passive: true });
 
 // Pointer: hover, click and drag.
@@ -852,7 +856,7 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerleave", hideTip);
 canvas.addEventListener("pointerup", (e) => {
   dragging = false; canvas.classList.remove("dragging");
-  if (moved < tapSlop(e)) { const s = pickNear(pick, e); if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
+  if (moved < tapSlop(e)) { const s = pickNear(pick, e); if (current === "tv" || (current === "poster" && s !== "poster")) go("home"); else if (s === "cooler") { air.on = !air.on; tip_.style.opacity = 0; } else if (s === "poster") { if (current === "poster" && posterIndex === pickIndex) go("home"); else openPoster(pickIndex); } else if (s === "publications") openJournal(pickIndex ?? 0); else if (s === "guide") { go("home"); tour.start(); } else go(s || "home"); }
 });
 
 function resize() {
@@ -861,9 +865,10 @@ function resize() {
   camera.fov = fovFor(current === "home");
   camera.updateProjectionMatrix();
   STOPS.home.look = isPortrait() ? HOME_LOOK.portrait : HOME_LOOK.wide;
+  STOPS.home.pos = isPortrait() ? HOME_POS.portrait : HOME_POS.wide;
   STOPS.tv = tvStop();
   if (current === "tv") { toPos.set(...STOPS.tv.pos); if (moveT >= 1) camPos.copy(toPos); }
-  if (current === "home") { toLook.set(...STOPS.home.look); if (moveT >= 1) camLook.copy(toLook); }
+  if (current === "home") { toLook.set(...STOPS.home.look); toPos.set(...STOPS.home.pos); if (moveT >= 1) { camLook.copy(toLook); camPos.copy(toPos); } }
 }
 addEventListener("resize", resize); resize();
 
@@ -917,6 +922,7 @@ function render() {
     moveT = Math.min(1, moveT + dt / moveDur);
     const k = ease(moveT);
     camPos.lerpVectors(fromPos, toPos, k); camLook.lerpVectors(fromLook, toLook, k);
+    camPos.y += Math.sin(k * Math.PI) * Math.min(1.6, fromPos.distanceTo(toPos) * 0.12);
   }
   const clear = current === "home" || current === "tv" || current === "poster" ? { x: 0, y: 0 } : panelShift(panelEl);
   shiftX += (clear.x - shiftX) * (reduce ? 1 : 0.08); shiftY += (clear.y - shiftY) * (reduce ? 1 : 0.08);
@@ -937,8 +943,11 @@ function render() {
     // Walking.
     const walking = robotPath.length > 0;
     let heading = pointing && pointing !== "wave" ? Math.atan2(pointing.x - robot.position.x, pointing.z - robot.position.z) : 0.72;
+    const goal = robotPath[robotPath.length - 1], left = goal ? Math.hypot(goal[0] - robot.position.x, goal[1] - robot.position.z) : 0;
+    robotSpeed += ((walking ? Math.min(2.4, 0.5 + left * 1.6) : 0) - robotSpeed) * Math.min(1, dt * 5);
+    bot.rotation.x = robotSpeed * 0.045;
     if (walking) {
-      const dx = robotPath[0][0] - robot.position.x, dz = robotPath[0][1] - robot.position.z, dist = Math.hypot(dx, dz), step = dt * 2.3;
+      const dx = robotPath[0][0] - robot.position.x, dz = robotPath[0][1] - robot.position.z, dist = Math.hypot(dx, dz), step = dt * Math.max(0.4, robotSpeed);
       heading = Math.atan2(dx, dz);
       if (dist <= step) { robot.position.x = robotPath[0][0]; robot.position.z = robotPath[0][1]; robotPath.shift(); }
       else { robot.position.x += (dx / dist) * step; robot.position.z += (dz / dist) * step; }
@@ -946,7 +955,8 @@ function render() {
     let turn = heading - robot.rotation.y;
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     robot.rotation.y += turn * 0.1;
-    bot.position.y = walking ? Math.abs(Math.sin(t * 11)) * 0.06 : Math.sin(t * 1.8) * 0.025;
+    const stride = Math.min(1, robotSpeed / 1.6);
+    bot.position.y = walking ? Math.abs(Math.sin(t * 11)) * 0.06 * stride : Math.sin(t * 1.8) * 0.025;
     bot.rotation.z = walking ? Math.sin(t * 11) * 0.075 : bot.rotation.z * 0.85;
     armL.rotation.x = walking ? Math.sin(t * 11) * 0.5 : Math.sin(t * 1.8) * 0.08;
     const waving = hovered === "guide" || pointing === "wave";
@@ -1000,6 +1010,7 @@ function render() {
       g.position.y += (baseY.get(g) + lift - g.position.y) * 0.14;
     });
   }
+  updateGlow(dt);
   extras.update(t, dt, { current, journalIndex, reduce });
   hobbies.update(t, reduce, current);
   posters.forEach((p, i) => {
@@ -1016,6 +1027,27 @@ function render() {
   renderer.render(scene, camera);
   tour.place();
   adaptResolution(dt);
+}
+
+// A soft glow on whatever is under the pointer, added on top of each material's own glow, which is put back afterwards.
+const glow = { key: null, mats: [], amount: 0, tint: new THREE.Color("#fff1dc").multiplyScalar(0.045), mix: new THREE.Color(), step: new THREE.Color() };
+function updateGlow(dt) {
+  const key = hovered && hovered !== "guide" && current === "home" ? `${hovered}:${hovered === "poster" ? pickIndex : ""}` : null;
+  if (key !== glow.key && glow.amount < 0.02) {
+    glow.mats.forEach(({ m, c, i }) => { m.emissive.copy(c); m.emissiveIntensity = i; });
+    glow.mats = []; glow.key = key;
+    if (key) {
+      const seen = new Set();
+      world.traverse((o) => {
+        if (o.userData.station !== hovered || (hovered === "poster" && o.userData.index !== pickIndex)) return;
+        o.traverse((m) => { const mat = m.material; if (m.isMesh && mat?.emissive && !seen.has(mat)) { seen.add(mat); glow.mats.push({ m: mat, c: mat.emissive.clone(), i: mat.emissiveIntensity }); } });
+      });
+    }
+  }
+  const want = key && key === glow.key ? 1 : 0;
+  glow.amount += (want - glow.amount) * Math.min(1, dt * (reduce ? 60 : 9));
+  const extra = glow.step.copy(glow.tint).multiplyScalar(glow.amount);
+  for (const { m, c, i } of glow.mats) { m.emissive.copy(glow.mix.copy(c).multiplyScalar(i).add(extra)); m.emissiveIntensity = 1; }
 }
 
 // If frames take too long, lower the resolution a step at a time; raise it again when there's headroom.
@@ -1040,4 +1072,4 @@ const loader = document.getElementById("loader");
 requestAnimationFrame(() => { loader.style.opacity = 0; setTimeout(() => loader.remove(), 700); });
 [...menu.children][0].setAttribute("aria-current", "true");
 if (!hasSeenTour(TOUR_KEY)) setTimeout(() => { if (current === "home") tour.start(); }, reduce ? 300 : 2300);
-if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
+if (import.meta.env.DEV) window.__room = { go, renderer, tour, air, match, scene, extras, camera, world, peek: (pos, look) => { fromPos.copy(camPos); fromLook.copy(camLook); toPos.set(...pos); toLook.set(...look); moveT = 0; moveDur = 0.6; } };
