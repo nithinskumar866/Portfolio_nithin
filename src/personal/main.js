@@ -859,6 +859,7 @@ function go(key, fromHistory = false) {
   document.body.classList.toggle("open", key !== "home" && !viewOnly);
   document.body.classList.toggle("watching", viewOnly);
   document.body.classList.toggle("exploring", key === "explore");
+  overscroll = 0;
   if (key !== "publications") journalIndex = null;
   else if (journalIndex === null) journalIndex = 0;
   if (key !== "poster") posterIndex = null;
@@ -887,6 +888,10 @@ function go(key, fromHistory = false) {
   hideTip();
 }
 document.getElementById("close").addEventListener("click", () => go("home"));
+const backBtn = document.createElement("button");
+backBtn.id = "explore-back"; backBtn.type = "button"; backBtn.textContent = "\u2190 Back to the room";
+backBtn.addEventListener("click", () => go("home"));
+document.body.append(backBtn);
 addEventListener("popstate", (e) => {
   if (ignorePop) { ignorePop = false; return; }
   const key = e.state?.stop ?? location.hash.slice(1);
@@ -905,11 +910,22 @@ addEventListener("keydown", (e) => {
 });
 
 // Scroll steps through the room, unless the pointer is over the panel being read.
-let wheelLock = 0;
+// quietUntil: after scrolling out of a close look, ignore the rest of that scroll (and trackpad momentum) until it stops.
+let wheelLock = 0, overscroll = 0, quietUntil = 0;
 addEventListener("wheel", (e) => {
   if (tour.isActive() || e.target.closest?.("#panel, #bubble") || Math.abs(e.deltaY) < 12) return;
-  if (current === "explore") { orbitExplore(0, 0, e.deltaY > 0 ? 1.12 : 1 / 1.12); return; }
+  if (current === "explore") {
+    if (moveT < 1) return;
+    // Scroll in and out. Once it can't pull back any further (farthest zoom, or a wall behind), keep scrolling out to fly back to the room.
+    const before = toPos.distanceTo(camLook);
+    orbitExplore(0, 0, e.deltaY > 0 ? 1.15 : 1 / 1.15);
+    if (e.deltaY < 0 || toPos.distanceTo(camLook) - before > before * 0.04) { overscroll = 0; return; }
+    overscroll += e.deltaY;
+    if (overscroll > 240) { overscroll = 0; quietUntil = performance.now() + 900; go("home"); }
+    return;
+  }
   const now = performance.now();
+  if (now < quietUntil) { quietUntil = now + 600; return; }
   if (now < wheelLock) return;
   wheelLock = now + 1300;
   const all = ALL_STOPS, at = Math.max(0, all.indexOf(current));
@@ -982,12 +998,12 @@ const clampCam = (v) => { v.x = Math.max(v.x, -HALF + 0.6); v.z = Math.max(v.z, 
 const orbitOff = new THREE.Vector3();
 function orbitExplore(dYaw, dPitch, zoom = 1) {
   if (current !== "explore" || moveT < 1) return;
-  orbitOff.subVectors(camPos, camLook).applyAxisAngle(THREE.Object3D.DEFAULT_UP, dYaw);
+  orbitOff.subVectors(toPos, camLook).applyAxisAngle(THREE.Object3D.DEFAULT_UP, dYaw);
   const len = THREE.MathUtils.clamp(orbitOff.length() * zoom, EXPLORE.min, EXPLORE.max);
   const flat = Math.hypot(orbitOff.x, orbitOff.z), pitch = THREE.MathUtils.clamp(Math.atan2(orbitOff.y, flat) + dPitch, 0.08, 1.25);
   orbitOff.set((orbitOff.x / flat) * Math.cos(pitch), Math.sin(pitch), (orbitOff.z / flat) * Math.cos(pitch)).multiplyScalar(len);
-  clampCam(camPos.copy(camLook).add(orbitOff));
-  toPos.copy(camPos);
+  clampCam(toPos.copy(camLook).add(orbitOff));
+  if (reduce) camPos.copy(toPos);
 }
 
 canvas.addEventListener("pointerdown", (e) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
@@ -1079,7 +1095,7 @@ function render() {
     const k = ease(moveT);
     camPos.lerpVectors(fromPos, toPos, k); camLook.lerpVectors(fromLook, toLook, k);
     camPos.y += Math.sin(k * Math.PI) * Math.min(1.6, fromPos.distanceTo(toPos) * 0.12);
-  }
+  } else if (current === "explore") camPos.lerp(toPos, 1 - Math.exp(-dt * 10));
   const clear = current === "home" || current === "tv" || current === "poster" || current === "explore" ? { x: 0, y: 0 } : panelShift(panelEl);
   shiftX += (clear.x - shiftX) * (reduce ? 1 : 0.08); shiftY += (clear.y - shiftY) * (reduce ? 1 : 0.08);
   const fov = fovFor(current === "home");
@@ -1227,7 +1243,7 @@ render();
 // Keep the loader up until Nithin is on the sofa (at most 6 s), so nobody sees an empty sofa with Zs floating over it.
 const loader = document.getElementById("loader");
 const roomReady = Promise.race([sleeperLoaded, new Promise((r) => setTimeout(r, 6000))]);
-roomReady.then(() => requestAnimationFrame(() => { loader.style.opacity = 0; setTimeout(() => loader.remove(), 700); }));
+roomReady.then(() => requestAnimationFrame(() => { loader.style.opacity = 0; loader.style.pointerEvents = "none"; setTimeout(() => loader.remove(), 700); }));
 [...menu.children][0].setAttribute("aria-current", "true");
 {
   const key = location.hash.slice(1);

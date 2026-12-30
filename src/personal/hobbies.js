@@ -1,4 +1,5 @@
-// Things I love outside work: my electric scooter, parked in front of the guestbook on charge, and a badminton racket on the wall.
+// Things I love outside work: my electric scooter, parked in front of the guestbook on charge, a badminton racket on the wall,
+// and music: an acoustic guitar on its stand below the racket, with a harmonica on a little shelf beside it.
 import * as THREE from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 
@@ -159,6 +160,105 @@ export function buildHobbies({ world, box, cyl, add, mat, HALF }) {
 
     // Both sway a touch in the cooler's breeze.
     parts.push((t) => { racket.rotation.z = 0.12 + Math.sin(t * 1.3) * 0.012; shuttle.rotation.z = Math.PI + 0.25 + Math.sin(t * 1.7 + 1) * 0.03; });
+  }
+
+  // --- Acoustic guitar on a stand, in the corner below the racket: natural spruce top, cutaway, rosewood neck ---
+  {
+    // Stands on the floor between the corner plant and the beanbag, turned a little towards the usual view.
+    const spot = new THREE.Group(); spot.position.set(-HALF + 0.72, 0, -4.38); spot.rotation.y = Math.PI / 2 - 0.42; world.add(spot);
+    const black = mat("#1b1d22", { roughness: 0.5, metalness: 0.35 }), foam = mat("#2b2d33", { roughness: 0.95 });
+
+    // The stand: two splayed front legs, a back leg, a cradle for the body and a yoke for the neck.
+    for (const sx of [-1, 1]) { const leg = cyl(0.011, 0.011, 0.34, black, spot, sx * 0.13, 0.1, 0.02, 8); leg.rotation.set(0.55, 0, sx * 0.45); }
+    const back = cyl(0.011, 0.011, 0.86, black, spot, 0, 0.42, -0.2, 8); back.rotation.x = -0.22;
+    const backFoot = cyl(0.011, 0.011, 0.3, black, spot, 0, 0.03, -0.18, 8); backFoot.rotation.x = Math.PI / 2;
+    box(0.36, 0.018, 0.02, black, spot, 0, 0.17, 0.06, 0.008);
+    for (const sx of [-1, 1]) box(0.03, 0.06, 0.05, foam, spot, sx * 0.15, 0.2, 0.07, 0.012);
+    const yoke = new THREE.Group(); yoke.position.set(0, 0.83, -0.27); spot.add(yoke);
+    for (const sx of [-1, 1]) cyl(0.008, 0.008, 0.09, foam, yoke, sx * 0.035, 0.03, 0.03, 8);
+
+    // The guitar leans back against the stand. Its own space: +y up the neck, +z out of the top.
+    const g = new THREE.Group(); g.position.set(0, 0.16, 0.06); g.rotation.x = -0.22; spot.add(g);
+    const top = mat("#e8c98e", { roughness: 0.42 }), sides = mat("#d2a96e", { roughness: 0.5 });
+    const rosewood = mat("#3a1f15", { roughness: 0.55 }), mahogany = mat("#5c2e1b", { roughness: 0.5 }), white = mat("#f6f1e6", { roughness: 0.6 });
+    // Body outline: wide lower bout, narrow waist, and a cutaway on the treble side of the upper bout.
+    const outline = new THREE.Shape();
+    const pts = [[0, 0], [0.12, 0.012], [0.182, 0.065], [0.197, 0.15], [0.172, 0.24], [0.133, 0.29], [0.146, 0.355], [0.128, 0.405], [0.082, 0.405], [0.07, 0.455], [0.045, 0.49],
+      [-0.045, 0.49], [-0.1, 0.475], [-0.142, 0.43], [-0.146, 0.355], [-0.133, 0.29], [-0.172, 0.24], [-0.197, 0.15], [-0.182, 0.065], [-0.12, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
+    outline.moveTo(0, 0); outline.splineThru([...pts.slice(1), new THREE.Vector2(0, 0)]);
+    const bodyGeo = new THREE.ExtrudeGeometry(outline, { depth: 0.09, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 40 });
+    bodyGeo.translate(0, 0, -0.09);
+    add(new THREE.Mesh(bodyGeo, [top, sides]), g, 0, 0, 0);
+    // A thin white binding round the edge of the top.
+    const edge = new THREE.Mesh(new THREE.ShapeGeometry(outline, 40), white); edge.scale.set(1.02, 1.01, 1); edge.position.set(0, -0.0025, 0.0066); g.add(edge);
+    const face = new THREE.Mesh(new THREE.ShapeGeometry(outline, 40), top); face.position.z = 0.0072; g.add(face);
+    // Sound hole with a rosewood rosette, the bridge with its saddle and pins.
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.045, 32), mat("#140c08", { roughness: 1 })); hole.position.set(0, 0.33, 0.0078); g.add(hole);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.05, 0.062, 40), rosewood); ring.position.set(0, 0.33, 0.0078); g.add(ring);
+    box(0.15, 0.03, 0.012, rosewood, g, 0, 0.115, 0.01, 0.006);
+    box(0.075, 0.004, 0.006, white, g, 0, 0.124, 0.018, 0.002);
+    for (let i = 0; i < 6; i++) add(new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), white), g, -0.0275 + i * 0.011, 0.105, 0.017, false);
+    // Neck, fretboard with frets and dot inlays, then the angled headstock with six tuners.
+    box(0.046, 0.46, 0.024, mahogany, g, 0, 0.71, -0.008, 0.01);
+    box(0.05, 0.47, 0.007, rosewood, g, 0, 0.705, 0.007, 0.003);
+    const fretMat = mat("#d9dde2", { metalness: 0.7, roughness: 0.3 });
+    for (let i = 0, y = 0.94; i < 19; i++) { box(0.05, 0.0025, 0.003, fretMat, g, 0, y, 0.011, 0.001); y -= 0.03 * Math.pow(0.95, i); }
+    for (const y of [0.8, 0.74, 0.69, 0.64, 0.58]) add(new THREE.Mesh(new THREE.CircleGeometry(0.0045, 12), white), g, 0, y, 0.0112, false);
+    box(0.052, 0.006, 0.008, white, g, 0, 0.945, 0.011, 0.002);
+    const head = new THREE.Group(); head.position.set(0, 0.95, 0); head.rotation.x = -0.2; g.add(head);
+    box(0.08, 0.17, 0.018, rosewood, head, 0, 0.09, -0.002, 0.012);
+    const chrome = mat("#d6dadf", { metalness: 0.85, roughness: 0.25 });
+    for (let i = 0; i < 3; i++) for (const sx of [-1, 1]) {
+      const y = 0.045 + i * 0.05;
+      const post = cyl(0.004, 0.004, 0.02, chrome, head, sx * 0.022, y, 0.012, 8); post.rotation.x = Math.PI / 2;
+      const peg = cyl(0.006, 0.006, 0.035, chrome, head, sx * 0.055, y, -0.008, 8); peg.rotation.z = Math.PI / 2;
+      box(0.012, 0.018, 0.005, chrome, head, sx * 0.075, y, -0.008, 0.003);
+    }
+    // Six strings from the bridge to the headstock, the low ones a touch thicker.
+    const strings = [];
+    const strMat = mat("#e6e2d8", { metalness: 0.8, roughness: 0.3 });
+    for (let i = 0; i < 6; i++) {
+      const x0 = -0.0275 + i * 0.011, x1 = -0.019 + i * 0.0076, len = 0.83;
+      const str = cyl(0.0011 + (5 - i) * 0.00018, 0.0011 + (5 - i) * 0.00018, len, strMat, g, (x0 + x1) / 2, 0.124 + len / 2, 0.019, 4, false);
+      str.rotation.z = Math.atan2(x0 - x1, len); strings.push(str);
+    }
+    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+
+    // Now and then a soft note drifts up out of the sound hole, as if someone just strummed it.
+    const nc = document.createElement("canvas"); nc.width = nc.height = 64;
+    { const c = nc.getContext("2d"); c.fillStyle = "#fff4dc"; c.font = "bold 50px serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("\u266A", 32, 34); }
+    const noteTex = new THREE.CanvasTexture(nc); noteTex.colorSpace = THREE.SRGBColorSpace;
+    const notes = [0, 1, 2].map((i) => {
+      const n = new THREE.Sprite(new THREE.SpriteMaterial({ map: noteTex, transparent: true, depthWrite: false, opacity: 0 }));
+      n.scale.setScalar(0.09); n.raycast = () => {}; spot.add(n); return { n, phase: i / 3 };
+    });
+    parts.push((t) => {
+      for (const { n, phase } of notes) {
+        const k = (t * 0.16 + phase) % 1; // each note's life, 0 to 1, about six seconds
+        n.position.set(Math.sin(k * 6 + phase * 9) * 0.08, 0.6 + k * 0.9, 0.2 + k * 0.12);
+        n.material.opacity = Math.sin(k * Math.PI) * 0.75;
+      }
+      // The strings shimmer slightly, as if still ringing.
+      strings.forEach((str, i) => { str.position.z = 0.019 + Math.sin(t * 40 + i * 1.7) * 0.0006; });
+    });
+  }
+
+  // --- A harmonica lying on a small wall shelf just above the guitar ---
+  {
+    const wall = new THREE.Group(); wall.position.set(0.3 - HALF + 0.01, 0, -4.75); wall.rotation.y = Math.PI / 2; world.add(wall);
+    const wood = mat("#9a6b45", { roughness: 0.6 });
+    box(0.36, 0.025, 0.14, wood, wall, -0.42, 1.42, 0.07, 0.008);
+    for (const x of [-0.56, -0.28]) box(0.02, 0.07, 0.1, wood, wall, x, 1.375, 0.05, 0.006);
+    // The harmonica: chrome cover plates either side of a black comb, with its ten holes facing out.
+    const h = new THREE.Group(); h.position.set(-0.4, 1.448, 0.08); h.rotation.y = 0.18; wall.add(h);
+    const cover = mat("#d4d9df", { metalness: 0.9, roughness: 0.22 });
+    box(0.15, 0.009, 0.034, cover, h, 0, 0.0115, 0, 0.004);
+    box(0.15, 0.009, 0.034, cover, h, 0, -0.0115, 0, 0.004);
+    box(0.142, 0.016, 0.03, "#1d1f24", h, 0, 0, 0, 0.002);
+    for (let i = 0; i < 10; i++) box(0.008, 0.008, 0.002, "#050506", h, -0.0585 + i * 0.013, 0, 0.0152, 0.001);
+    // A little red case behind it, lid open.
+    box(0.17, 0.035, 0.05, "#a8322a", wall, -0.47, 1.45, 0.03, 0.008);
+    const lid = box(0.17, 0.006, 0.05, "#a8322a", wall, -0.47, 1.49, 0.012, 0.003); lid.rotation.x = -1.2;
   }
 
   function steel() { return mat("#9aa0a8", { roughness: 0.35, metalness: 0.7 }); }
